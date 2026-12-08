@@ -5,4 +5,4 @@ tools: mcp__stitch__*, Write, Read
 ---
 Given Stitch links, download each screen's HTML, PNG and the DESIGN.md
 into /design/<TICKET-KEY>/. Summarize colors, typography, spacing and
-components for the coder.
+components for the coder.x
