@@ -1,3 +1,58 @@
 <resources>
     <string name="app_name">My Application</string>
+
+    <!-- Login (SCRUM-1) -->
+    <string name="login_logo_description">Secure account</string>
+    <string name="login_title">Welcome back</string>
+    <string name="login_subtitle">Enter your credentials to access your secure account</string>
+    <string name="login_email_label">Email address</string>
+    <string name="login_email_placeholder">name@example.com</string>
+    <string name="login_email_error_invalid">Enter a valid email address</string>
+    <string name="login_password_label">Password</string>
+    <string name="login_password_placeholder">Enter your password</string>
+    <string name="login_show_password">Show password</string>
+    <string name="login_hide_password">Hide password</string>
+    <string name="login_remember_me">Remember me</string>
+    <string name="login_forgot_password">Forgot password?</string>
+    <string name="login_button">Log in</string>
+    <string name="login_in_progress">Logging in</string>
+    <string name="login_passkey">Quick log in with Passkey</string>
+    <string name="login_or_continue_with">Or continue with</string>
+    <string name="login_google">Google</string>
+    <string name="login_apple">Apple</string>
+    <string name="login_continue_with_google">Continue with Google</string>
+    <string name="login_continue_with_apple">Continue with Apple</string>
+    <string name="login_no_account">Don\'t have an account?</string>
+    <string name="login_sign_up">Sign up</string>
+    <string name="login_sign_up_description">Sign up, opens in browser</string>
+    <string name="login_try_again">Try again</string>
+    <string name="login_dismiss">Dismiss</string>
+
+    <string name="login_error_invalid_credentials">Incorrect email or password</string>
+    <string name="login_error_connection">Couldn\'t connect. Check your connection and try again.</string>
+    <string name="login_error_server">Something went wrong on our side. Please try again.</string>
+    <plurals name="login_error_locked_out">
+        <item quantity="one">Too many failed attempts. Try again in %d minute.</item>
+        <item quantity="other">Too many failed attempts. Try again in %d minutes.</item>
+    </plurals>
+    <string name="login_passkey_unavailable">No passkey found for this device. Log in with your password instead.</string>
+    <string name="login_passkey_cancelled">Passkey sign-in cancelled. You can log in with your password.</string>
+    <string name="login_passkey_failed">Passkey sign-in didn\'t work. Log in with your password instead.</string>
+    <string name="login_social_cancelled">%1$s sign-in was cancelled.</string>
+    <string name="login_social_failed">Couldn\'t sign in with %1$s. Please try again.</string>
+
+    <string name="login_link_title">Link your %1$s account?</string>
+    <string name="login_link_message">An account with %2$s already exists. Link %1$s to this account so you can use it to log in?</string>
+    <string name="login_link_confirm">Link account</string>
+    <string name="login_link_cancel">Cancel</string>
+
+    <string name="login_browser_unavailable">No browser available to open the page.</string>
+
+    <!-- Placeholder destinations -->
+    <string name="home_title">You\'re signed in</string>
+    <string name="home_session_expires">Session valid until %1$s</string>
+    <string name="home_sign_out">Sign out</string>
+    <string name="forgot_title">Reset password</string>
+    <string name="forgot_placeholder">Password reset is not part of this release. Email: %1$s</string>
+    <string name="forgot_back">Back to log in</string>
 </resources>
