@@ -1,3 +1,54 @@
 <resources>
     <string name="app_name">My Application</string>
+
+    <!-- Login (SCRUM-1). Copy is placeholder until the Stitch design is available. -->
+    <string name="login_shield_content_description">Secure sign-in</string>
+    <string name="login_title">Welcome back</string>
+    <string name="login_subtitle">Log in to your account to continue</string>
+    <string name="login_email_label">Email</string>
+    <string name="login_email_placeholder">name@example.com</string>
+    <string name="login_email_icon_content_description">Email</string>
+    <string name="login_email_invalid">Enter a valid email address, like name@example.com</string>
+    <string name="login_password_label">Password</string>
+    <string name="login_password_placeholder">Enter your password</string>
+    <string name="login_password_icon_content_description">Password</string>
+    <string name="login_show_password">Show password</string>
+    <string name="login_hide_password">Hide password</string>
+    <string name="login_remember_me">Remember me</string>
+    <string name="login_forgot_password">Forgot password?</string>
+    <string name="login_button">Log in</string>
+    <string name="login_in_progress">Logging in</string>
+    <string name="login_passkey">Quick log in with Passkey</string>
+    <string name="login_divider_or">or</string>
+    <string name="login_continue_google">Continue with Google</string>
+    <string name="login_continue_apple">Continue with Apple</string>
+    <string name="login_no_account">Don\'t have an account?</string>
+    <string name="login_sign_up">Sign up</string>
+    <string name="login_opens_in_browser">opens in browser</string>
+    <string name="login_dismiss">Dismiss</string>
+    <string name="login_retry">Retry</string>
+
+    <string name="login_error_invalid_credentials">Incorrect email or password</string>
+    <string name="login_error_network">Couldn\'t connect. Check your connection and try again.</string>
+    <string name="login_error_server">Something went wrong on our end. Please try again.</string>
+    <plurals name="login_error_locked_out">
+        <item quantity="one">Too many failed attempts. Try again in %d minute.</item>
+        <item quantity="other">Too many failed attempts. Try again in %d minutes.</item>
+    </plurals>
+    <string name="login_passkey_not_found">No passkey found on this device. You can log in with your password.</string>
+    <string name="login_passkey_cancelled">Passkey sign-in was cancelled. You can log in with your password.</string>
+    <string name="login_passkey_failed">Passkey sign-in didn\'t work. You can log in with your password.</string>
+    <string name="login_social_cancelled">%1$s sign-in was cancelled.</string>
+    <string name="login_social_failed">%1$s sign-in didn\'t work. Please try again or use another method.</string>
+    <string name="provider_google">Google</string>
+    <string name="provider_apple">Apple</string>
+
+    <string name="login_link_title">Link your %1$s account?</string>
+    <string name="login_link_message">An account with %2$s already exists. Link %1$s to it so you can sign in either way.</string>
+    <string name="login_link_confirm">Link accounts</string>
+    <string name="login_link_cancel">Not now</string>
+
+    <string name="login_forgot_password_unavailable">Password reset is coming soon.</string>
+    <string name="login_cannot_open_link">No app available to open this link.</string>
+    <string name="home_signed_in">You\'re signed in.</string>
 </resources>
