@@ -12,7 +12,11 @@ class StoredSession(
 
 /** Secure storage for session tokens. Implementations must encrypt at rest. */
 interface TokenStore {
-    suspend fun save(session: StoredSession)
+    /**
+     * Persists [session]. Returns false if it could not be stored securely (e.g. the encryption key
+     * was invalidated and could not be recreated); implementations must not throw for that case.
+     */
+    suspend fun save(session: StoredSession): Boolean
     suspend fun read(): StoredSession?
     suspend fun clear()
 }

@@ -15,6 +15,11 @@ data class LoginUiState(
     /** Non-null while a sign-in request is running; all sign-in actions are blocked meanwhile. */
     val inProgress: AuthMethod? = null,
     val banner: LoginBanner? = null,
+    /**
+     * Result of a passkey/social attempt made while locked out. Shown in addition to the
+     * [LoginBanner.LockedOut] banner (which stays in [banner]) so the lockout reason isn't hidden.
+     */
+    val secondaryBanner: LoginBanner? = null,
     /** Epoch millis until which password login is locked after repeated failures. */
     val lockedUntilMillis: Long? = null,
     val pendingAccountLink: PendingAccountLink? = null,
@@ -30,7 +35,7 @@ data class LoginUiState(
     override fun toString(): String =
         "LoginUiState(emailLength=${email.length}, password=<redacted>, " +
             "isPasswordVisible=$isPasswordVisible, rememberMe=$rememberMe, " +
-            "showEmailError=$showEmailError, inProgress=$inProgress, banner=$banner, " +
+            "showEmailError=$showEmailError, inProgress=$inProgress, banner=$banner, secondaryBanner=$secondaryBanner, " +
             "lockedUntilMillis=$lockedUntilMillis, pendingAccountLink=$pendingAccountLink)"
 }
 

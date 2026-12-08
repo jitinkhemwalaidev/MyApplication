@@ -29,8 +29,9 @@ class CredentialManagerPasskeyAuthenticator(
 
     override suspend fun authenticate(requestJson: String): PasskeyResult {
         val activity = activityHolder.current() ?: return PasskeyResult.Failure
-        val request = GetCredentialRequest(listOf(GetPublicKeyCredentialOption(requestJson)))
         return try {
+            // Throws IllegalArgumentException for a malformed/empty request JSON from the backend.
+            val request = GetCredentialRequest(listOf(GetPublicKeyCredentialOption(requestJson)))
             val response = CredentialManager.create(activity).getCredential(activity, request)
             when (val credential = response.credential) {
                 is PublicKeyCredential -> PasskeyResult.Success(credential.authenticationResponseJson)
@@ -41,6 +42,8 @@ class CredentialManagerPasskeyAuthenticator(
         } catch (e: NoCredentialException) {
             PasskeyResult.NoCredential
         } catch (e: GetCredentialException) {
+            PasskeyResult.Failure
+        } catch (e: IllegalArgumentException) {
             PasskeyResult.Failure
         }
     }

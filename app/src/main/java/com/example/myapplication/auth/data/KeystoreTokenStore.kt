@@ -8,8 +8,10 @@ import androidx.core.content.edit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import java.io.IOException
 import java.security.GeneralSecurityException
 import java.security.KeyStore
+import java.security.ProviderException
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -27,16 +29,44 @@ class KeystoreTokenStore(context: Context) : TokenStore {
     private val prefs = context.applicationContext
         .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
-    override suspend fun save(session: StoredSession) = withContext(Dispatchers.IO) {
+    /**
+     * Encrypts and persists [session]. If the Keystore key is invalidated or corrupted
+     * (e.g. [android.security.keystore.KeyPermanentlyInvalidatedException],
+     * [java.security.UnrecoverableKeyException]), the key is deleted and regenerated and the save is
+     * retried once. Returns false (never throws for Keystore failures) if it still can't be saved.
+     */
+    override suspend fun save(session: StoredSession): Boolean = withContext(Dispatchers.IO) {
         val json = JSONObject()
             .put("access", session.accessToken)
             .put("refresh", session.refreshToken)
             .put("expiresAt", session.expiresAtMillis)
             .toString()
+            .toByteArray(Charsets.UTF_8)
+        val payload = encryptOrNull(json) ?: run {
+            // First attempt failed: the key is unusable. Regenerate it and retry once.
+            deleteKey()
+            encryptOrNull(json)
+        }
+        if (payload == null) {
+            // Don't leave a session behind that can no longer be decrypted.
+            prefs.edit(commit = true) { remove(KEY_SESSION) }
+            return@withContext false
+        }
+        prefs.edit(commit = true) { putString(KEY_SESSION, Base64.encodeToString(payload, Base64.NO_WRAP)) }
+        true
+    }
+
+    /** Returns IV + ciphertext, or null if the Keystore operation failed. */
+    private fun encryptOrNull(plaintext: ByteArray): ByteArray? = try {
         val cipher = Cipher.getInstance(TRANSFORMATION).apply { init(Cipher.ENCRYPT_MODE, getOrCreateKey()) }
-        val ciphertext = cipher.doFinal(json.toByteArray(Charsets.UTF_8))
-        val payload = cipher.iv + ciphertext
-        prefs.edit { putString(KEY_SESSION, Base64.encodeToString(payload, Base64.NO_WRAP)) }
+        val ciphertext = cipher.doFinal(plaintext)
+        cipher.iv + ciphertext
+    } catch (e: GeneralSecurityException) {
+        null
+    } catch (e: ProviderException) {
+        null
+    } catch (e: IOException) {
+        null
     }
 
     override suspend fun read(): StoredSession? = withContext(Dispatchers.IO) {
@@ -55,20 +85,43 @@ class KeystoreTokenStore(context: Context) : TokenStore {
                 expiresAtMillis = json.getLong("expiresAt"),
             )
         } catch (e: GeneralSecurityException) {
-            // Key invalidated or data corrupted: drop the session rather than crash.
-            prefs.edit { remove(KEY_SESSION) }
+            // Key invalidated or data corrupted: drop the session (and the unusable key, as save()
+            // does) rather than crash.
+            dropSessionAndKey()
+            null
+        } catch (e: ProviderException) {
+            dropSessionAndKey()
+            null
+        } catch (e: IOException) {
+            dropSessionAndKey()
             null
         } catch (e: IllegalArgumentException) {
-            prefs.edit { remove(KEY_SESSION) }
+            prefs.edit(commit = true) { remove(KEY_SESSION) }
             null
         } catch (e: org.json.JSONException) {
-            prefs.edit { remove(KEY_SESSION) }
+            prefs.edit(commit = true) { remove(KEY_SESSION) }
             null
         }
     }
 
     override suspend fun clear() = withContext(Dispatchers.IO) {
-        prefs.edit { remove(KEY_SESSION) }
+        prefs.edit(commit = true) { remove(KEY_SESSION) }
+    }
+
+    private fun dropSessionAndKey() {
+        prefs.edit(commit = true) { remove(KEY_SESSION) }
+        deleteKey()
+    }
+
+    /** Best effort: the next [getOrCreateKey] call generates a fresh key. */
+    private fun deleteKey() {
+        try {
+            KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }.deleteEntry(KEY_ALIAS)
+        } catch (e: GeneralSecurityException) {
+            // Nothing more we can do; the retry will fail and be reported to the caller.
+        } catch (e: ProviderException) {
+        } catch (e: IOException) {
+        }
     }
 
     private fun getOrCreateKey(): SecretKey {

@@ -290,6 +290,110 @@ class LoginViewModelTest {
         )
     }
 
+
+    @Test
+    fun `toggling remember me mid password request keeps the value from request start`() = runTest {
+        vm = createViewModel()
+        vm.enterValidCredentials()
+        vm.onRememberMeChange(true)
+        vm.onLoginClick()
+        runCurrent()
+        vm.onRememberMeChange(false) // UI disables this, but the ViewModel must not depend on it.
+        finishRequest()
+
+        assertEquals(true, repo.lastRememberMe)
+        assertEquals(
+            AuthConfig.REMEMBER_ME_SESSION.inWholeMilliseconds,
+            tokenStore.session!!.expiresAtMillis - testScheduler.currentTime,
+        )
+    }
+
+    @Test
+    fun `toggling remember me mid passkey request keeps the value from request start`() = runTest {
+        passkey.result = PasskeyResult.Success("{}")
+        vm = createViewModel()
+        vm.onPasskeyClick()
+        runCurrent()
+        vm.onRememberMeChange(true)
+        finishRequest()
+
+        assertEquals(false, repo.lastRememberMe)
+        assertEquals(
+            AuthConfig.STANDARD_SESSION.inWholeMilliseconds,
+            tokenStore.session!!.expiresAtMillis - testScheduler.currentTime,
+        )
+    }
+
+    @Test
+    fun `toggling remember me mid social request keeps the value from request start`() = runTest {
+        google.result = SocialSignInResult.Success("token")
+        vm = createViewModel()
+        vm.onRememberMeChange(true)
+        vm.onSocialClick(SocialProvider.GOOGLE)
+        runCurrent()
+        vm.onRememberMeChange(false)
+        finishRequest()
+
+        assertEquals(true, repo.lastRememberMe)
+        assertEquals(
+            AuthConfig.REMEMBER_ME_SESSION.inWholeMilliseconds,
+            tokenStore.session!!.expiresAtMillis - testScheduler.currentTime,
+        )
+    }
+
+    @Test
+    fun `toggling remember me mid account link request keeps the value from confirm time`() = runTest {
+        apple.result = SocialSignInResult.Success("token")
+        repo.socialResult = AuthResult.AccountLinkRequired("name@example.com")
+        vm = createViewModel()
+        vm.onSocialClick(SocialProvider.APPLE)
+        finishRequest()
+
+        vm.onRememberMeChange(true)
+        vm.onConfirmAccountLink()
+        runCurrent()
+        vm.onRememberMeChange(false)
+        finishRequest()
+
+        assertEquals(true, repo.lastRememberMe)
+        assertEquals(
+            AuthConfig.REMEMBER_ME_SESSION.inWholeMilliseconds,
+            tokenStore.session!!.expiresAtMillis - testScheduler.currentTime,
+        )
+    }
+
+    // endregion
+
+    // region Token store failures
+
+    @Test
+    fun `token store that throws on save does not crash and sign-in still succeeds`() = runTest {
+        tokenStore.saveException = java.security.GeneralSecurityException("key invalidated")
+        vm = createViewModel()
+        vm.enterValidCredentials()
+        vm.onLoginClick()
+        finishRequest()
+
+        assertEquals(LoginEvent.LoginSucceeded, vm.events.first())
+        assertNull(tokenStore.session)
+        assertFalse(state.isLoading)
+        assertEquals("", state.password)
+        assertEquals("login_success", analytics.events.last().name)
+    }
+
+    @Test
+    fun `token store that cannot persist still completes sign-in`() = runTest {
+        tokenStore.saveSucceeds = false
+        passkey.result = PasskeyResult.Success("{}")
+        vm = createViewModel()
+        vm.onPasskeyClick()
+        finishRequest()
+
+        assertEquals(LoginEvent.LoginSucceeded, vm.events.first())
+        assertNull(tokenStore.session)
+        assertFalse(state.isLoading)
+    }
+
     // endregion
 
     // region Lockout
@@ -330,6 +434,132 @@ class LoginViewModelTest {
         assertFalse(state.isLockedOut)
         assertNull(state.banner)
         assertTrue(state.isLoginEnabled)
+    }
+
+    private fun TestScope.lockOut() {
+        repo.passwordResult = AuthResult.InvalidCredentials
+        vm.enterValidCredentials()
+        repeat(AuthConfig.LOCKOUT_MAX_FAILED_ATTEMPTS) {
+            vm.onLoginClick()
+            finishRequest()
+        }
+        assertTrue(state.isLockedOut)
+        lockoutStartedAt = testScheduler.currentTime
+    }
+
+    private var lockoutStartedAt = 0L
+
+    private val lockedOutBanner get() = LoginBanner.LockedOut(AuthConfig.LOCKOUT_DURATION.inWholeMinutes)
+
+    @Test
+    fun `passkey failure during lockout keeps the lockout banner`() = runTest {
+        vm = createViewModel()
+        lockOut()
+
+        passkey.result = PasskeyResult.Failure
+        vm.onPasskeyClick()
+        runCurrent()
+        assertFalse(state.isLoading)
+
+        assertEquals(lockedOutBanner, state.banner)
+        assertEquals(LoginBanner.PasskeyFailed, state.secondaryBanner)
+        assertTrue(state.isLockedOut)
+        assertFalse(state.isLoginEnabled)
+
+        // Only the passkey message can be dismissed.
+        vm.onDismissBanner()
+        vm.onDismissSecondaryBanner()
+        assertEquals(lockedOutBanner, state.banner)
+        assertNull(state.secondaryBanner)
+    }
+
+    @Test
+    fun `social cancel during lockout keeps the lockout banner`() = runTest {
+        vm = createViewModel()
+        lockOut()
+
+        google.result = SocialSignInResult.Cancelled
+        vm.onSocialClick(SocialProvider.GOOGLE)
+        runCurrent()
+
+        assertEquals(lockedOutBanner, state.banner)
+        assertEquals(LoginBanner.SocialCancelled(SocialProvider.GOOGLE), state.secondaryBanner)
+        assertTrue(state.isLockedOut)
+    }
+
+    @Test
+    fun `lockout banner stays visible while a social request is in flight`() = runTest {
+        vm = createViewModel()
+        lockOut()
+
+        apple.result = SocialSignInResult.Success("token")
+        repo.socialResult = AuthResult.ServerError
+        vm.onSocialClick(SocialProvider.APPLE)
+        runCurrent()
+        assertTrue(state.isLoading)
+        assertEquals(lockedOutBanner, state.banner)
+
+        finishRequest()
+        assertEquals(lockedOutBanner, state.banner)
+        assertEquals(LoginBanner.ServerError(AuthMethod.APPLE), state.secondaryBanner)
+    }
+
+    @Test
+    fun `social success during lockout fully resets the lockout`() = runTest {
+        vm = createViewModel()
+        lockOut()
+
+        google.result = SocialSignInResult.Success("token")
+        vm.onSocialClick(SocialProvider.GOOGLE)
+        finishRequest()
+
+        assertFalse(state.isLockedOut)
+        assertNull(state.lockedUntilMillis)
+        assertNull(state.banner)
+        assertNull(state.secondaryBanner)
+        assertNotNull(tokenStore.session)
+        assertLockoutFullyReset()
+    }
+
+    @Test
+    fun `passkey success during lockout fully resets the lockout`() = runTest {
+        vm = createViewModel()
+        lockOut()
+
+        passkey.result = PasskeyResult.Success("{}")
+        vm.onPasskeyClick()
+        finishRequest()
+
+        assertFalse(state.isLockedOut)
+        assertNull(state.banner)
+        assertLockoutFullyReset()
+    }
+
+    /**
+     * After a reset: the failure counter starts from zero (a full set of failures is needed to lock
+     * out again) and the old lockout timer was cancelled (it must not end a newer lockout early).
+     */
+    private fun TestScope.assertLockoutFullyReset() {
+        val oldLockoutEndsAt = lockoutStartedAt + AuthConfig.LOCKOUT_DURATION.inWholeMilliseconds
+        repo.passwordResult = AuthResult.InvalidCredentials
+        vm.enterValidCredentials()
+        repeat(AuthConfig.LOCKOUT_MAX_FAILED_ATTEMPTS - 1) {
+            vm.onLoginClick()
+            finishRequest()
+        }
+        assertFalse("counter was reset", state.isLockedOut)
+        assertEquals(LoginBanner.InvalidCredentials, state.banner)
+
+        vm.onLoginClick()
+        finishRequest()
+        assertTrue(state.isLockedOut)
+        assertTrue(testScheduler.currentTime < oldLockoutEndsAt)
+
+        // Pass the old timer's deadline: a stale timer would clear this newer lockout.
+        advanceTimeBy(oldLockoutEndsAt - testScheduler.currentTime + 1)
+        runCurrent()
+        assertTrue("new lockout not cut short by the old timer", state.isLockedOut)
+        assertEquals(lockedOutBanner, state.banner)
     }
 
     @Test

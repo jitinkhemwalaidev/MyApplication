@@ -16,6 +16,7 @@ import com.example.myapplication.auth.domain.AuthMethod
 import com.example.myapplication.auth.domain.AuthRepository
 import com.example.myapplication.auth.domain.AuthResult
 import com.example.myapplication.auth.domain.SocialProvider
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
@@ -85,6 +86,10 @@ class LoginViewModel(
         }
     }
 
+    fun onDismissSecondaryBanner() {
+        _uiState.update { it.copy(secondaryBanner = null) }
+    }
+
     fun onRetry() {
         if (_uiState.value.banner?.retryable == true) onLoginClick()
     }
@@ -107,7 +112,7 @@ class LoginViewModel(
         startRequest(AuthMethod.PASSWORD)
         viewModelScope.launch {
             val result = authRepository.signInWithPassword(email, password, rememberMe)
-            handleAuthResult(AuthMethod.PASSWORD, result)
+            handleAuthResult(AuthMethod.PASSWORD, result, rememberMe)
         }
     }
 
@@ -117,6 +122,8 @@ class LoginViewModel(
 
     fun onPasskeyClick() {
         if (_uiState.value.isLoading) return
+        // Captured once so toggling Remember me mid-request can't change this sign-in.
+        val rememberMe = _uiState.value.rememberMe
         startRequest(AuthMethod.PASSKEY)
         viewModelScope.launch {
             val requestJson = authRepository.createPasskeyRequest().getOrElse {
@@ -126,7 +133,8 @@ class LoginViewModel(
             when (val result = passkeyAuthenticator.authenticate(requestJson)) {
                 is PasskeyResult.Success -> handleAuthResult(
                     AuthMethod.PASSKEY,
-                    authRepository.signInWithPasskey(result.assertionResponseJson, _uiState.value.rememberMe),
+                    authRepository.signInWithPasskey(result.assertionResponseJson, rememberMe),
+                    rememberMe,
                 )
                 PasskeyResult.NoCredential ->
                     fail(AuthMethod.PASSKEY, FailureReason.NO_CREDENTIAL, LoginBanner.PasskeyNotFound)
@@ -145,12 +153,13 @@ class LoginViewModel(
     fun onSocialClick(provider: SocialProvider) {
         if (_uiState.value.isLoading) return
         val signInProvider = socialProviders[provider] ?: return
+        val rememberMe = _uiState.value.rememberMe
         startRequest(provider.method)
         viewModelScope.launch {
             when (val result = signInProvider.signIn()) {
                 is SocialSignInResult.Success -> {
                     val authResult = authRepository.signInWithSocial(
-                        provider, result.idToken, _uiState.value.rememberMe,
+                        provider, result.idToken, rememberMe,
                     )
                     if (authResult is AuthResult.AccountLinkRequired && AuthConfig.ASK_BEFORE_LINKING_ACCOUNTS) {
                         pendingLinkIdToken = result.idToken
@@ -161,7 +170,7 @@ class LoginViewModel(
                             )
                         }
                     } else {
-                        handleAuthResult(provider.method, authResult)
+                        handleAuthResult(provider.method, authResult, rememberMe)
                     }
                 }
                 SocialSignInResult.Cancelled ->
@@ -179,13 +188,15 @@ class LoginViewModel(
     fun onConfirmAccountLink() {
         val link = _uiState.value.pendingAccountLink ?: return
         val idToken = pendingLinkIdToken ?: return
+        val rememberMe = _uiState.value.rememberMe
         pendingLinkIdToken = null
         _uiState.update { it.copy(pendingAccountLink = null) }
         startRequest(link.provider.method)
         viewModelScope.launch {
             handleAuthResult(
                 link.provider.method,
-                authRepository.linkSocialAccount(link.provider, idToken, _uiState.value.rememberMe),
+                authRepository.linkSocialAccount(link.provider, idToken, rememberMe),
+                rememberMe,
             )
         }
     }
@@ -215,28 +226,38 @@ class LoginViewModel(
 
     private fun startRequest(method: AuthMethod) {
         analytics.track(AnalyticsEvent.LoginAttempt(method))
-        _uiState.update { it.copy(inProgress = method, banner = null) }
+        _uiState.update {
+            it.copy(
+                inProgress = method,
+                // The lockout message stays while locked out: it explains why Log in is disabled.
+                banner = it.banner.takeIf { banner -> banner is LoginBanner.LockedOut && it.isLockedOut },
+                secondaryBanner = null,
+            )
+        }
     }
 
-    private suspend fun handleAuthResult(method: AuthMethod, result: AuthResult) {
+    /** [rememberMe] is the value captured when the request started, not the current toggle. */
+    private suspend fun handleAuthResult(method: AuthMethod, result: AuthResult, rememberMe: Boolean) {
         when (result) {
             is AuthResult.Success -> {
-                failedAttempts = 0
-                val duration = if (_uiState.value.rememberMe) {
+                resetLockout()
+                val duration = if (rememberMe) {
                     AuthConfig.REMEMBER_ME_SESSION
                 } else {
                     AuthConfig.STANDARD_SESSION
                 }
-                tokenStore.save(
-                    StoredSession(
-                        accessToken = result.tokens.accessToken,
-                        refreshToken = result.tokens.refreshToken,
-                        expiresAtMillis = clock() + duration.inWholeMilliseconds,
-                    )
+                val session = StoredSession(
+                    accessToken = result.tokens.accessToken,
+                    refreshToken = result.tokens.refreshToken,
+                    expiresAtMillis = clock() + duration.inWholeMilliseconds,
                 )
+                // Sign-in still succeeds if the session can't be persisted (e.g. the Keystore key
+                // was invalidated); the user just has to sign in again next launch.
+                // TODO(SCRUM-1): hand the session to an in-memory session holder / report to telemetry.
+                saveSessionSafely(session)
                 analytics.track(AnalyticsEvent.LoginSuccess(method))
                 // Drop the password from memory as soon as it is no longer needed.
-                _uiState.update { it.copy(inProgress = null, password = "", banner = null) }
+                _uiState.update { it.copy(inProgress = null, password = "", banner = null, secondaryBanner = null) }
                 _events.send(LoginEvent.LoginSucceeded)
             }
             AuthResult.InvalidCredentials -> onInvalidCredentials(method)
@@ -262,6 +283,23 @@ class LoginViewModel(
         }
     }
 
+    /** Returns whether [session] was persisted. Never throws (except for cancellation). */
+    private suspend fun saveSessionSafely(session: StoredSession): Boolean = try {
+        tokenStore.save(session)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        false
+    }
+
+    /** Any successful sign-in fully clears the lockout and the failure counter. */
+    private fun resetLockout() {
+        failedAttempts = 0
+        lockoutJob?.cancel()
+        lockoutJob = null
+        _uiState.update { it.copy(lockedUntilMillis = null) }
+    }
+
     /** TODO(SCRUM-1): placeholder client-side lockout; persist it / rely on server enforcement. */
     private fun startLockout() {
         val duration = AuthConfig.LOCKOUT_DURATION
@@ -284,9 +322,23 @@ class LoginViewModel(
         }
     }
 
-    /** Ends the request with [banner]; typed email/password are intentionally left untouched. */
+    /**
+     * Ends the request with [banner]; typed email/password are intentionally left untouched.
+     * While locked out, the lockout banner is kept and [banner] is shown as the secondary message.
+     */
     private fun fail(method: AuthMethod, reason: FailureReason, banner: LoginBanner) {
         analytics.track(AnalyticsEvent.LoginFailure(method, reason))
-        _uiState.update { it.copy(inProgress = null, banner = banner) }
+        _uiState.update {
+            if (it.isLockedOut) {
+                it.copy(
+                    inProgress = null,
+                    banner = it.banner as? LoginBanner.LockedOut
+                        ?: LoginBanner.LockedOut(AuthConfig.LOCKOUT_DURATION.inWholeMinutes),
+                    secondaryBanner = banner,
+                )
+            } else {
+                it.copy(inProgress = null, banner = banner)
+            }
+        }
     }
 }

@@ -49,6 +49,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -111,9 +112,9 @@ fun LoginRoute(
             }
         }
     }
-    LoginScreen(
-        state = state,
-        actions = LoginActions(
+    // Built once per ViewModel so recompositions don't allocate a new (unequal) actions object.
+    val actions = remember(viewModel) {
+        LoginActions(
             onEmailChange = viewModel::onEmailChange,
             onEmailFocusLost = viewModel::onEmailFocusLost,
             onPasswordChange = viewModel::onPasswordChange,
@@ -128,10 +129,13 @@ fun LoginRoute(
             onRetry = viewModel::onRetry,
             onConfirmAccountLink = viewModel::onConfirmAccountLink,
             onDeclineAccountLink = viewModel::onDeclineAccountLink,
-        ),
-    )
+            onDismissSecondaryBanner = viewModel::onDismissSecondaryBanner,
+        )
+    }
+    LoginScreen(state = state, actions = actions)
 }
 
+@Immutable
 class LoginActions(
     val onEmailChange: (String) -> Unit = {},
     val onEmailFocusLost: () -> Unit = {},
@@ -147,6 +151,7 @@ class LoginActions(
     val onRetry: () -> Unit = {},
     val onConfirmAccountLink: () -> Unit = {},
     val onDeclineAccountLink: () -> Unit = {},
+    val onDismissSecondaryBanner: () -> Unit = {},
 )
 
 /** Stateless "Welcome back" screen. */
@@ -183,7 +188,11 @@ fun LoginScreen(
                 RememberMeAndForgotRow(state, actions)
                 Spacer(Modifier.height(DimenTokens.SpacingM))
                 state.banner?.let { banner ->
-                    MessageBanner(banner, actions)
+                    MessageBanner(banner, actions.onRetry, actions.onDismissBanner)
+                    Spacer(Modifier.height(DimenTokens.SpacingM))
+                }
+                state.secondaryBanner?.let { banner ->
+                    MessageBanner(banner, actions.onRetry, actions.onDismissSecondaryBanner)
                     Spacer(Modifier.height(DimenTokens.SpacingM))
                 }
                 LoginButton(state, actions.onLogin)
@@ -347,18 +356,20 @@ private fun RememberMeAndForgotRow(state: LoginUiState, actions: LoginActions) {
                 .heightIn(min = DimenTokens.MinTouchTarget)
                 .toggleable(
                     value = state.rememberMe,
+                    // Locked while a request runs: the session length is fixed when it starts.
+                    enabled = !state.isLoading,
                     role = Role.Checkbox,
                     onValueChange = actions.onRememberMeChange,
                 )
                 .padding(end = DimenTokens.SpacingS),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Checkbox(checked = state.rememberMe, onCheckedChange = null)
+            Checkbox(checked = state.rememberMe, onCheckedChange = null, enabled = !state.isLoading)
             Spacer(Modifier.width(DimenTokens.SpacingS))
             Text(
                 text = stringResource(R.string.login_remember_me),
                 style = MaterialTheme.typography.bodyLarge,
-                color = MaterialTheme.colorScheme.onSurface,
+                color = if (state.isLoading) ColorTokens.DisabledContent else MaterialTheme.colorScheme.onSurface,
             )
         }
         TextButton(
@@ -488,7 +499,7 @@ private fun SignUpRow(onSignUp: () -> Unit) {
 }
 
 @Composable
-private fun MessageBanner(banner: LoginBanner, actions: LoginActions) {
+private fun MessageBanner(banner: LoginBanner, onRetry: () -> Unit, onDismiss: () -> Unit) {
     val isError = when (banner) {
         LoginBanner.InvalidCredentials, is LoginBanner.NetworkError,
         is LoginBanner.ServerError, is LoginBanner.LockedOut -> true
@@ -516,7 +527,7 @@ private fun MessageBanner(banner: LoginBanner, actions: LoginActions) {
             )
             if (banner.retryable) {
                 TextButton(
-                    onClick = actions.onRetry,
+                    onClick = onRetry,
                     colors = ButtonDefaults.textButtonColors(contentColor = content),
                     modifier = Modifier.heightIn(min = DimenTokens.MinTouchTarget),
                 ) {
@@ -524,7 +535,7 @@ private fun MessageBanner(banner: LoginBanner, actions: LoginActions) {
                 }
             }
             if (banner !is LoginBanner.LockedOut) {
-                IconButton(onClick = actions.onDismissBanner) {
+                IconButton(onClick = onDismiss) {
                     Icon(Icons.Outlined.Close, contentDescription = stringResource(R.string.login_dismiss))
                 }
             } else {
